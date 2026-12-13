@@ -273,8 +273,8 @@ void shadowRequest(struct shadowPlayer* shadow, enum spotEvent event, ...) {
 			float volume = raopcl_get_volume(Device->Raop);
 			if (volume <= 0) {
 				Device->Muted = volume == -144;
-				Device->Volume = max(volume, -144);
-				spotNotify(Device->SpotPlayer, SHADOW_VOLUME, (int)((30.0 + Device->Volume) / 30.0 * UINT16_MAX));
+				Device->Volume = volume;
+				spotNotify(Device->SpotPlayer, SHADOW_VOLUME, Device->Muted ? 0 : (int)((30.0 + Device->Volume) / 30.0 * UINT16_MAX));
 				LOG_INFO("[%p]: Got RAOP volume %f", Device, volume);
 			}
 		} else if (status == RAOP_NEW_CONNECTION) {
@@ -974,7 +974,7 @@ static bool IsExcluded(char* Model, char* Name, char *HostName) {
 	}
 
 	if (*glExcludedNames) {
-		p = glExcludedModels;
+		p = glExcludedNames;
 		do {
 			sscanf(p, "%[^,]", item);
 			if (Name && strcasestr(Name, item)) return true;

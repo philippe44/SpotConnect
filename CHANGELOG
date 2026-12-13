@@ -1,3 +1,7 @@
+0.21.2
+ - spotraop: -n was using wrong exclusion list
+ - spotraop: after raopcl_get_volume, mute was not correctly set
+ 
 0.21.1
  - spotraop: forgot to set encryption to false by default
  - spotraop: add -e to encrypt by default
