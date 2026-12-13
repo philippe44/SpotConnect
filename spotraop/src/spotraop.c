@@ -83,8 +83,7 @@ tMRConfig			glMRConfig = {
 							true,			 // sendCoverArt         
 							160,			 // VorbisRate
 							120,			 // RemoveTimeout
-							//FIXME
-							true,			 // Encryption 
+							false,			 // Encryption 
 							"",				 // RaopCredentials
 							"",				 // Password
 							2000,			 // ReadAhead
@@ -139,6 +138,7 @@ static char usage[] =
 		"  -S <client_secret>  Spotify Client's secret\n"
 	    "  -L                  set AirPlay player password\n"
 		"  -c <alac|pcm>       audio format send to player (alac)\n"
+		"  -e                  audio encrypt by default\n"	
 		"  -r <96|160|320>     set Spotify vorbis codec rate (160)\n"
 		"  -N <format>         transform device name using C format (%s=name)\n"
 		"  -x <config file>    read config from file (default is ./config.xml)\n"
@@ -999,7 +999,6 @@ static bool Start(void) {
 	SSL_library_init();
 #endif
 
-	LOG_INFO("FUCK");
 	// must bind to an address
 	glHost = get_interface(!strchr(glInterface, '?') ? glInterface : NULL, NULL, &glNetmask);
 	if (glHost.s_addr == INADDR_NONE) return false;
@@ -1110,7 +1109,7 @@ static int ParseArgs(int argc, char **argv) {
 		if (strstr("abcrxifpmnodJUPNDS", opt) && optind < argc - 1) {
 			optarg = argv[optind + 1];
 			optind += 2;
-		} else if (strstr("tzZIkljL"
+		} else if (strstr("etzZIkljL"
 #if defined(RESAMPLE)
 						  "uR"
 #endif
@@ -1131,6 +1130,9 @@ static int ParseArgs(int argc, char **argv) {
 			break;
 		case 'c':
 			if (strcasecmp(optarg, "alac")) glMRConfig.AlacEncode = false;
+			break;
+		case 'e':
+			glMRConfig.Encryption = true;
 			break;
 		case 'r':
 			glMRConfig.VorbisRate = atoi(optarg);
