@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.0)
 
+# otherwise fucking cmake does not respect Windows's SDK version set in env
+if(POLICY CMP0149)
+    cmake_policy(SET CMP0149 NEW)
+endif()
+
 if(WIN32)
 	set(HOST Win32)
 	set(PLATFORM x86)

@@ -70,6 +70,8 @@ char				glClientId[STR_LEN], glClientSecret[STR_LEN];
 log_level	main_loglevel = lINFO;
 log_level	util_loglevel = lINFO;
 log_level	raop_loglevel = lINFO;
+log_level	cspot_loglevel = lINFO;
+log_level	bell_loglevel = lINFO;
 bool 		log_cmdline = false;
 
 tMRConfig			glMRConfig = {
@@ -81,7 +83,8 @@ tMRConfig			glMRConfig = {
 							true,			 // sendCoverArt         
 							160,			 // VorbisRate
 							120,			 // RemoveTimeout
-							false,			 // Encryption
+							//FIXME
+							true,			 // Encryption 
 							"",				 // RaopCredentials
 							"",				 // Password
 							2000,			 // ReadAhead
@@ -144,11 +147,11 @@ static char usage[] =
 		"  -f <logfile>        write debug to logfile\n"
 		"  -l                  AppleTV pairing\n"
 		"  -p <pid file>       write PID in file\n"
-		"  -m <n1,n2...>       exclude devices whose model include tokens\n"
-		"  -n <m1,m2,...>      exclude devices whose name includes tokens\n"
-		"  -o <m1,m2,...>      include only listed models; overrides -m and -n (use <NULL> if player don't return a model)\n"
+		"  -m <n1,n2...>       exclude devices whose model contains tokens\n"
+		"  -n <m1,m2,...>      exclude devices whose name/hostname contains tokens\n"
+		"  -o <m1,m2,...>      include only listed models; overrides -m and -n (use <NULL> if player doesn't return a model)\n"
 		"  -d <log>=<level>    set logging level\n"
-		"                      logs: all|main|util|raop\n"
+		"                      logs: all|main|util|raop|cspot|bell\n"
 	    "                      level: error|warn|info|debug|sdebug\n"
 
 #if LINUX || FREEBSD || SUNOS
@@ -196,10 +199,11 @@ static char license[] =
 		   "GNU General Public License for more details.\n\n"
 		   "You should have received a copy of the GNU General Public License\n"
 		   "along with this program.  If not, see <http://www.gnu.org/licenses/>.\n\n";
-	#define SET_LOGLEVEL(log) 			  \
+
+#define SET_LOGLEVEL(log) 			  \
 	if (!strcmp(resp, #log"dbg")) { \
 		char level[20];           \
-		i = scanf("%s", level);   \
+		(void) scanf("%s", level);   \
 		log ## _loglevel = debug2level(level); \
 	}
 
@@ -208,7 +212,7 @@ static char license[] =
 /*----------------------------------------------------------------------------*/
 static bool AddRaopDevice(struct sMR *Device, mdnssd_service_t *s);
 static void DelRaopDevice(struct sMR *Device);
-static bool IsExcluded(char *Model, char* Name);
+static bool IsExcluded(char *Model, char* Name, char *HostName);
 static void* GetArtworkThread(void* arg);
 
 typedef struct {
@@ -259,14 +263,27 @@ void shadowRequest(struct shadowPlayer* shadow, enum spotEvent event, ...) {
 		break;
 	}
 	case SPOT_LOAD:
-		LOG_INFO("[%p]: spotify LOAD request", Device);
-		raopcl_connect(Device->Raop, Device->PlayerIP, Device->PlayerPort, true);
+	case SPOT_PLAY: {
+		LOG_INFO("[%p]: spotify %s request", Device, event == SPOT_LOAD ? "LOAD" : "PLAY");
+		raop_connect_t status = raopcl_connect(Device->Raop, Device->PlayerIP, Device->PlayerPort);
+
+		if (!status) break;
+
+		if (Device->Volume > 0) {
+			float volume = raopcl_get_volume(Device->Raop);
+			if (volume <= 0) {
+				Device->Muted = volume == -144;
+				Device->Volume = max(volume, -144);
+				spotNotify(Device->SpotPlayer, SHADOW_VOLUME, (int)((30.0 + Device->Volume) / 30.0 * UINT16_MAX));
+				LOG_INFO("[%p]: Got RAOP volume %f", Device, volume);
+			}
+		} else if (status == RAOP_NEW_CONNECTION) {
+			raopcl_set_volume(Device->Raop, Device->Muted || Device->Volume <= -30.0 ? -144.0 : Device->Volume);
+		}
+
+		if (event == SPOT_PLAY) Device->SpotState = SPOT_PLAY;
 		break;
-	case SPOT_PLAY:
-		LOG_INFO("[%p]: spotify PLAY request", Device);
-		raopcl_connect(Device->Raop, Device->PlayerIP, Device->PlayerPort, true);
-		Device->SpotState = SPOT_PLAY;
-		break;
+	}
 	case SPOT_VOLUME: {
 		// discard echo commands
 		uint32_t now = gettime_ms();
@@ -278,6 +295,13 @@ void shadowRequest(struct shadowPlayer* shadow, enum spotEvent event, ...) {
 		raopcl_set_volume(Device->Raop, Device->Volume > -30.0 ? Device->Volume : -144);
 
 		LOG_INFO("[%p]: spotify VOLUME request %lf", Device, Device->Volume);
+		break;
+	}
+	case SPOT_GET_VOLUME: {
+		int* Volume = va_arg(args, int*);
+		// volume is stored in RAOP format
+		if (Device->Volume > 0) *Volume = -1;
+		else *Volume = (Device->Volume == -144 || Device->Muted) ? 0 : (1.0 + Device->Volume / 30) * UINT16_MAX;
 		break;
 	}
 	case SPOT_METADATA: {
@@ -379,7 +403,7 @@ static bool mDNSsearchCallback(mdnssd_service_t *slist, void *cookie, bool *stop
 
 	for (s = slist; s && glMainRunning; s = s->next) {
 		char *am = GetmDNSAttribute(s->attr, s->attr_count, "am");
-		bool excluded = am ? IsExcluded(am, s->name) : false;
+		bool excluded = IsExcluded(am, s->name, s->hostname);
 		NFREE(am);
 
 		// ignore excluded and announces made on behalf
@@ -546,7 +570,7 @@ static bool AddRaopDevice(struct sMR *Device, mdnssd_service_t *s) {
 	Device->PlayerIP 		= s->addr;
 	Device->PlayerPort 		= s->port;
 	Device->PlayerStatus	= 0;
-	Device->Volume			= -30.0;
+	Device->Volume			= 1;
 	Device->SkipStart 		= 0;
 	Device->SkipDir 		= false;
 	Device->SpotPlayer		= NULL;
@@ -594,7 +618,7 @@ static bool AddRaopDevice(struct sMR *Device, mdnssd_service_t *s) {
 		}
 	}
 
-	LOG_INFO("[%p]: adding renderer (%s@%s) with mac %hX-%X", Device, Device->FriendlyName, inet_ntoa(Device->PlayerIP),  
+	LOG_INFO("[%p]: adding renderer (%s@%s a.k.a. \"%s\") with mac %hX-%X", Device, Device->FriendlyName, inet_ntoa(Device->PlayerIP), s->name,  
 	         *(uint16_t*)Device->Config.MAC, *(uint32_t*)(Device->Config.MAC + 2));
 
 	// gather RAOP device capabilities, to be matched later
@@ -635,8 +659,7 @@ static bool AddRaopDevice(struct sMR *Device, mdnssd_service_t *s) {
 								 Crypto, Auth, Device->Config.RaopCredentials, password, Cipher, md, am,
 								 SampleRate ? atoi(SampleRate) : 44100,
 								 SampleSize ? atoi(SampleSize) : 16,
-								 Channels ? atoi(Channels) : 2,
-								 Device->Volume);
+								 Channels ? atoi(Channels) : 2);
 
 	NFREE(password);
 	NFREE(am);
@@ -922,26 +945,27 @@ static void StopActiveRemote(void) {
 }
 
 /*----------------------------------------------------------------------------*/
-static bool IsExcluded(char* Model, char* Name) {
+static bool IsExcluded(char* Model, char* Name, char *HostName) {
 	char item[STR_LEN];
-	char* p = glExcludedModels;
-	char* q = glExcludedNames;
-	char* o = glIncludedNames;
+	char* p = glIncludedNames;
 
 	if (*glIncludedNames) {
-		if (!Name) {
+		if (!Name && !HostName) {
 			if (strcasestr(glIncludedNames, "<NULL>")) return false;
 			else return true;
 		}
 		do {
-			sscanf(o, "%[^,]", item);
-			if (!strcmp(Name, item)) return false;
-			o += strlen(item);
-		} while (*o++);
+			sscanf(p, "%[^,]", item);
+			if (Name && !strcmp(Name, item)) return false;
+			if (HostName && !strcmp(HostName, item)) return false;
+			p += strlen(item);
+		} while (*p++);
+
 		return true;
 	}
 
 	if (*glExcludedModels && Model) {
+		p = glExcludedModels;
 		do {
 			sscanf(p, "%[^,]", item);
 			if (strcasestr(Model, item)) return true;
@@ -949,12 +973,14 @@ static bool IsExcluded(char* Model, char* Name) {
 		} while (*p++);
 	}
 
-	if (*glExcludedNames && Name) {
+	if (*glExcludedNames) {
+		p = glExcludedModels;
 		do {
-			sscanf(q, "%[^,]", item);
-			if (strcasestr(Name, item)) return true;
-			q += strlen(item);
-		} while (*q++);
+			sscanf(p, "%[^,]", item);
+			if (Name && strcasestr(Name, item)) return true;
+			if (HostName && strcasestr(HostName, item)) return true;
+			p += strlen(item);
+		} while (*p++);
 	}
 
 	return false;
@@ -973,6 +999,7 @@ static bool Start(void) {
 	SSL_library_init();
 #endif
 
+	LOG_INFO("FUCK");
 	// must bind to an address
 	glHost = get_interface(!strchr(glInterface, '?') ? glInterface : NULL, NULL, &glNetmask);
 	if (glHost.s_addr == INADDR_NONE) return false;
@@ -1183,6 +1210,8 @@ static int ParseArgs(int argc, char **argv) {
 					if (!strcmp(l, "all") || !strcmp(l, "main"))  main_loglevel = new;
 					if (!strcmp(l, "all") || !strcmp(l, "util"))  util_loglevel = new;
 					if (!strcmp(l, "all") || !strcmp(l, "raop"))  raop_loglevel = new;
+					if (!strcmp(l, "all") || !strcmp(l, "cspot"))  cspot_loglevel = new;
+					if (!strcmp(l, "all") || !strcmp(l, "bell"))  bell_loglevel = new;
 				} else {
 					printf("%s", usage);
 					return -1;
@@ -1203,7 +1232,6 @@ static int ParseArgs(int argc, char **argv) {
 /*																			  */
 /*----------------------------------------------------------------------------*/
 int main(int argc, char *argv[]) {
-	int i;
 	char resp[20] = "";
 	signal(SIGINT, sighandler);
 	signal(SIGTERM, sighandler);
@@ -1223,7 +1251,7 @@ int main(int argc, char *argv[]) {
 	netsock_init();
 
 	// first try to find a config file on the command line
-	for (i = 1; i < argc; i++) {
+	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-x")) {
 			strcpy(glConfigName, argv[i+1]);
 		}
@@ -1362,12 +1390,12 @@ int main(int argc, char *argv[]) {
 
 #if LINUX || FREEBSD || SUNOS
 		if (!glDaemonize && glInteractive)
-			i = scanf("%s", resp);
+			(void) scanf("%s", resp);
 		else
 			pause();
 #else
 		if (glInteractive)
-			i = scanf("%s", resp);
+			(void) scanf("%s", resp);
 		else
 #if OSX
 			pause();
@@ -1379,10 +1407,12 @@ int main(int argc, char *argv[]) {
 		SET_LOGLEVEL(main);
 		SET_LOGLEVEL(util);
 		SET_LOGLEVEL(raop);
+		SET_LOGLEVEL(cspot);
+		SET_LOGLEVEL(bell);
 
 		if (!strcmp(resp, "save"))	{
 			char name[128];
-			i = scanf("%s", name);
+			(void) scanf("%s", name);
 			SaveConfig(name, glConfigID, false);
 		}
 
@@ -1390,7 +1420,7 @@ int main(int argc, char *argv[]) {
 			uint32_t now = gettime_ms();
 			bool all = !strcmp(resp, "dumpall");
 
-			for (i = 0; i < MAX_RENDERERS; i++) {
+			for (int i = 0; i < MAX_RENDERERS; i++) {
 				struct sMR *p = &glMRDevices[i];
 				bool Locked = pthread_mutex_trylock(&p->Mutex);
 

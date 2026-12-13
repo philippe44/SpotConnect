@@ -31,12 +31,18 @@
 
 extern "C" {
 #include "cross_util.h"
+#include "cross_log.h"
 }
 
 #include "HTTPstreamer.h"
 #include "spotify.h"
 #include "metadata.h"
 #include "codecs.h"
+
+extern "C" {
+extern log_level cspot_loglevel;
+extern log_level bell_loglevel;
+}
 
 /****************************************************************************************
  * Encapsulate pthread mutexes into basic_lockable
@@ -49,6 +55,42 @@ public:
     void lock() { pthread_mutex_lock(mutex); }
     int trylock() { return pthread_mutex_trylock(mutex); }
     void unlock() { pthread_mutex_unlock(mutex); }
+};
+
+/****************************************************************************************
+ * Map logger to ours
+ */
+class SpotConnectLogger : public bell::AbstractLogger {
+private:
+    void logger(log_level level, std::string filename, int line, std::string submodule, const char* format, va_list args) {
+        
+        auto logSource = submodule == "cspot" ? cspot_loglevel : bell_loglevel;
+        if (logSource < level) return;
+
+        auto basename = filename.substr(filename.find_last_of("/\\") + 1);
+        char* buffer;
+        
+        if (vasprintf(&buffer, format, args) < 0) return;
+        logprint("%s %s:%d %s\n", logtime(), basename.c_str(), line, buffer);
+
+        free(buffer);
+    };
+
+public:
+#define LOGGER_METHOD(name, level)                                        \
+    void name(std::string filename, int line, std::string submodule,      \
+              const char* format, ...) override {                        \
+        va_list args;                                                    \
+        va_start(args, format);                                          \
+        logger(level, filename, line, submodule, format, args);              \
+        va_end(args);                                                    \
+    }
+
+    LOGGER_METHOD(debug, lDEBUG)
+    LOGGER_METHOD(info, lINFO)
+    LOGGER_METHOD(error, lERROR)
+
+#undef LOGGER_METHOD
 };
 
 /****************************************************************************************
@@ -84,8 +126,6 @@ private:
     shadowMutex playerMutex;
     bell::WrappedSemaphore clientConnected;
     std::string streamTrackUnique;
-    // written by the shadow's thread on local volume changes, read when a session starts
-    std::atomic<int> volume = 0;
     int32_t startOffset;
 
     uint64_t lastTimeStamp;
@@ -124,8 +164,8 @@ private:
 public:
     inline static std::string username = "", password = "";
 
-    CSpotPlayer(char *clientId, char *clientSecret, char* name, char* id, char *credentials, struct in_addr addr, AudioFormat audio, char* codec, bool flow, int volume,
-        int64_t contentLength, int cacheMode, struct shadowPlayer* shadow, pthread_mutex_t* mutex);
+    CSpotPlayer(char *clientId, char *clientSecret, char* name, char* id, char *credentials, struct in_addr addr, AudioFormat audio, char* codec, bool flow,
+                int64_t contentLength, int cacheMode, struct shadowPlayer* shadow, pthread_mutex_t* mutex);
     ~CSpotPlayer();
     void disconnect(bool abort = false);
 
@@ -133,10 +173,10 @@ public:
     bool friend getMetaForUrl(CSpotPlayer* self, const std::string url, metadata_t* metadata);
 };
 
-CSpotPlayer::CSpotPlayer(char *clientId, char* clientSecret, char* name, char* id, char *credentials, struct in_addr addr, AudioFormat format, char* codec, bool flow, int volume,
+CSpotPlayer::CSpotPlayer(char *clientId, char* clientSecret, char* name, char* id, char *credentials, struct in_addr addr, AudioFormat format, char* codec, bool flow, 
     int64_t contentLength, int cacheMode, struct shadowPlayer* shadow, pthread_mutex_t* mutex) : bell::Task("playerInstance",
         48 * 1024, 0, 0),
-    clientConnected(1), codec(codec), id(id), addr(addr), flow(flow), volume(volume),
+    clientConnected(1), codec(codec), id(id), addr(addr), flow(flow),
     clientId(clientId), clientSecret(clientSecret), name(name), credentials(credentials), format(format), shadow(shadow), 
     playerMutex(mutex), cacheMode(cacheMode) {
     this->contentLength = (flow && contentLength == HTTP_CL_REAL) ? HTTP_CL_NONE : contentLength;
@@ -313,9 +353,6 @@ void CSpotPlayer::trackHandler(std::string_view trackUnique) {
         notify = !flushed;
         flushed = false;
 #endif
-
-        // Spotify servers do not send volume at connection
-        spirc->setRemoteVolume(volume);
         break;
     }
     case cspot::SpircHandler::EventType::PLAY_PAUSE: {
@@ -397,8 +434,7 @@ void CSpotPlayer::trackHandler(std::string_view trackUnique) {
         CSPOT_LOG(info, "playlist ended, no track left to play");
         break;
     case cspot::SpircHandler::EventType::VOLUME:
-        volume = std::get<int>(event->data);
-        shadowRequest(shadow, SPOT_VOLUME, volume.load());
+        shadowRequest(shadow, SPOT_VOLUME, std::get<int>(event->data));
         break;
     case cspot::SpircHandler::EventType::TRACK_INFO: {
         /* We can't use this directly to to set player->trackInfo because with ICY mode, the metadata
@@ -418,14 +454,6 @@ void notify(CSpotPlayer *self, enum shadowEvent event, va_list args) {
     // should not happen, but at least trace it
     if (!self) {
         CSPOT_LOG(error, "shadow event %d for NULL", event);
-        return;
-    }
-
-    // volume can be handled at anytime
-    if (event == SHADOW_VOLUME) {
-        int volume = va_arg(args, int);
-        if (self->spirc) self->spirc->setRemoteVolume(volume);
-        self->volume = volume;
         return;
     }
 
@@ -510,6 +538,9 @@ void notify(CSpotPlayer *self, enum shadowEvent event, va_list args) {
             self->disconnect(true);
         }
         break;
+    case SHADOW_VOLUME:
+        self->spirc->setRemoteVolume(va_arg(args, int));
+        break;
     default:
         break;
     }
@@ -593,11 +624,6 @@ void CSpotPlayer::runTask() {
         ctx->config.clientId = clientId;
         ctx->config.clientSecret = clientSecret;
 
-        /* the very first frame sent to Spotify (Hello) carries the device's volume,
-         * taken from there, so it must be the shadow's one or the controller will
-         * display (and echo back) a null volume until playback starts */
-        ctx->config.volume = volume;
-
         // seems that mbedtls can catch error that are not fatal, so we should continue
         try {
             ctx->session->connectWithRandomAp();
@@ -613,6 +639,10 @@ void CSpotPlayer::runTask() {
         if (ctx->config.authData.size() > 0) {
             // send credentials to owner in case it wants to do something with them
             shadowRequest(shadow, SPOT_CREDENTIALS, ctx->getCredentialsJson().c_str());
+
+            int volume = -1;
+            shadowRequest(shadow, SPOT_GET_VOLUME, &volume);
+            if (volume >= 0) ctx->config.volume = volume;
 
             spirc = std::make_unique<cspot::SpircHandler>(ctx);
 
@@ -656,8 +686,7 @@ void CSpotPlayer::runTask() {
 
 void spotOpen(uint16_t portBase, uint16_t portRange, char *username, char* password) {
     if (!bell::bellGlobalLogger) {
-        bell::setDefaultLogger();
-        bell::enableTimestampLogging(true);
+        bell::bellGlobalLogger = new SpotConnectLogger;
     }
     HTTPstreamer::portBase = portBase;
     if (portRange) HTTPstreamer::portRange = portRange;
@@ -666,19 +695,18 @@ void spotOpen(uint16_t portBase, uint16_t portRange, char *username, char* passw
 }
 
 void spotClose(void) {
-    delete static_cast<bell::BellLogger*>(bell::bellGlobalLogger);
+    delete static_cast<SpotConnectLogger*>(bell::bellGlobalLogger);
     bell::bellGlobalLogger = nullptr;
 }
 
 struct spotPlayer* spotCreatePlayer(char *client_id, char* client_secret, char* name, char *id, char * credentials, struct in_addr addr, int oggRate, 
-                                        char *codec, bool flow, int64_t contentLength, int CacheMode, int volume,
-                                        struct shadowPlayer* shadow, pthread_mutex_t *mutex) {
+                                        char *codec, bool flow, int64_t contentLength, int CacheMode, struct shadowPlayer* shadow, pthread_mutex_t *mutex) {
     AudioFormat format = AudioFormat_OGG_VORBIS_160;
 
     if (oggRate == 320) format = AudioFormat_OGG_VORBIS_320;
     else if (oggRate == 96) format = AudioFormat_OGG_VORBIS_96;
 
-    auto player = new CSpotPlayer(client_id, client_secret, name, id, credentials, addr, format, codec, flow, volume, contentLength, CacheMode, shadow, mutex);
+    auto player = new CSpotPlayer(client_id, client_secret, name, id, credentials, addr, format, codec, flow, contentLength, CacheMode, shadow, mutex);
     if (player->startTask()) return (struct spotPlayer*) player;
 
     delete player;

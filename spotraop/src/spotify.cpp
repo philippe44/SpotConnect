@@ -31,6 +31,7 @@
 extern "C" {
 #include "cross_util.h"
 #include "cross_net.h"
+#include "cross_log.h"
 #include "raop_client.h"
 }
 
@@ -38,6 +39,47 @@ extern "C" {
 #include "metadata.h"
 
 #define BYTES_PER_FRAME 4
+
+/****************************************************************************************
+ * Map logger to ours
+ */
+extern "C" {
+extern log_level cspot_loglevel;
+extern log_level bell_loglevel;
+}
+
+class SpotConnectLogger : public bell::AbstractLogger {
+private:
+    void logger(log_level level, std::string filename, int line, std::string submodule, const char* format, va_list args) {
+
+        auto logSource = submodule == "cspot" ? cspot_loglevel : bell_loglevel;
+        if (logSource < level) return;
+
+        auto basename = filename.substr(filename.find_last_of("/\\") + 1);
+        char* buffer;
+
+        if (vasprintf(&buffer, format, args) < 0) return;
+        logprint("%s %s:%d %s\n", logtime(), basename.c_str(), line, buffer);
+
+        free(buffer);
+    };
+
+public:
+#define LOGGER_METHOD(name, level)                                        \
+    void name(std::string filename, int line, std::string submodule,      \
+              const char* format, ...) override {                        \
+        va_list args;                                                    \
+        va_start(args, format);                                          \
+        logger(level, filename, line, submodule, format, args);              \
+        va_end(args);                                                    \
+    }
+
+    LOGGER_METHOD(debug, lDEBUG)
+        LOGGER_METHOD(info, lINFO)
+        LOGGER_METHOD(error, lERROR)
+
+#undef LOGGER_METHOD
+};
 
 /****************************************************************************************
  * Player's main class  & task
@@ -58,7 +100,6 @@ private:
     std::string clientId, clientSecret;
     struct in_addr addr;
     AudioFormat format;
-    int volume = 0;
     struct shadowPlayer* shadow;
     struct raopcl_s* raopClient;
 
@@ -255,9 +296,6 @@ void CSpotPlayer::eventHandler(std::unique_ptr<cspot::SpircHandler::Event> event
         shadowRequest(shadow, SPOT_LOAD);
 
         CSPOT_LOG(info, "new track will start at %d", startOffset);
-
-        // Spotify servers do not send volume at connection
-        spirc->setRemoteVolume(volume);
         break;
     }
     case cspot::SpircHandler::EventType::TRACK_INFO:
@@ -317,8 +355,7 @@ void CSpotPlayer::eventHandler(std::unique_ptr<cspot::SpircHandler::Event> event
         CSPOT_LOG(info, "Playlist ended, no track left to play");
         break;
     case cspot::SpircHandler::EventType::VOLUME:
-        volume = std::get<int>(event->data);
-        shadowRequest(shadow, SPOT_VOLUME, volume);
+        shadowRequest(shadow, SPOT_VOLUME, std::get<int>(event->data));
         break;
     default:
         break;
@@ -326,14 +363,6 @@ void CSpotPlayer::eventHandler(std::unique_ptr<cspot::SpircHandler::Event> event
 }
 
 void notify(CSpotPlayer* self, enum shadowEvent event, va_list args) {
-     // always accept volume command
-     if (event == SHADOW_VOLUME) {
-        int volume = va_arg(args, int);
-        if (self->spirc) self->spirc->setRemoteVolume(volume);
-        self->volume = volume;
-        return;
-    }
-
     // might have no spirc
     if (!self->spirc) return;
     
@@ -355,6 +384,9 @@ void notify(CSpotPlayer* self, enum shadowEvent event, va_list args) {
         break;
     case SHADOW_STOP:
         self->disconnect(true);
+        break;
+    case SHADOW_VOLUME:
+        self->spirc->setRemoteVolume(va_arg(args, int));
         break;
     default:
         break;
@@ -452,6 +484,10 @@ void CSpotPlayer::runTask() {
         if (ctx->config.authData.size() > 0) {
             // send credentials to owner in case it wants to do something with them
             shadowRequest(shadow, SPOT_CREDENTIALS, ctx->getCredentialsJson().c_str());
+
+            int volume = -1;
+            shadowRequest(shadow, SPOT_GET_VOLUME, &volume);
+            if (volume >= 0) ctx->config.volume = volume;
 
             spirc = std::make_unique<cspot::SpircHandler>(ctx);
             isConnected = true;
@@ -556,8 +592,7 @@ void CSpotPlayer::runTask() {
 
 void spotOpen(uint16_t portBase, uint16_t portRange, char *username, char *password) {
     if (!bell::bellGlobalLogger) {
-        bell::setDefaultLogger();
-        bell::enableTimestampLogging(true);
+        bell::bellGlobalLogger = new SpotConnectLogger;
     }
     CSpotPlayer::portBase = portBase;
     if (portRange) CSpotPlayer::portRange = portRange;
@@ -566,7 +601,7 @@ void spotOpen(uint16_t portBase, uint16_t portRange, char *username, char *passw
 }
 
 void spotClose(void) {
-    delete static_cast<bell::BellLogger*>(bell::bellGlobalLogger);
+    delete static_cast<SpotConnectLogger*>(bell::bellGlobalLogger);
     bell::bellGlobalLogger = nullptr;
 }
 

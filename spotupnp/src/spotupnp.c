@@ -62,6 +62,8 @@ char				glClientId[STR_LEN], glClientSecret[STR_LEN];
 log_level	main_loglevel = lINFO;
 log_level	util_loglevel = lWARN;
 log_level	upnp_loglevel = lINFO;
+log_level	cspot_loglevel = lINFO;
+log_level	bell_loglevel = lINFO;
 
 tMRConfig			glMRConfig = {
 								true,			 // Enabled
@@ -165,7 +167,7 @@ static char usage[] =
 		   "  -n <m1,m2,...>       exclude devices whose name includes tokens\n"
 		   "  -o <m1,m2,...>       include only listed models; overrides -m and -n (use <NULL> if player don't return a model)\n"
 		   "  -d <log>=<level>     set logging level\n"
-	       "                       logs: all|main|util|upnp\n"
+	       "                       logs: all|main|util|upnp|cspot|bell\n"
 		   "                       level: error|warn|info|debug|sdebug\n"
 		   "  -c mp3[:<rate>]|opus[:<rate>]|vorbis[:rate]|flc[:0..9]|wav|pcm audio format send to player (flac)\n"
 
@@ -205,6 +207,12 @@ static char license[] =
 		   "it under the terms of the MIT License, see <https://mit-license.org/>.\n\n"
 	;
 
+#define SET_LOGLEVEL(log) 			  \
+	if (!strcmp(resp, #log"dbg")) { \
+		char level[20];           \
+		(void) scanf("%s", level);   \
+		log ## _loglevel = debug2level(level); \
+	}
 
 /*----------------------------------------------------------------------------*/
 /* prototypes */
@@ -213,7 +221,6 @@ static 	void*	MRThread(void *args);
 static 	void*	UpdateThread(void *args);
 static 	bool 	AddMRDevice(struct sMR *Device, char * UDN, IXML_Document *DescDoc,	const char *location);
 static	bool 	isExcluded(char *Model, char *ModelNumber);
-static	int 	SpotVolume(struct sMR *Device);
 static bool 	Start(bool cold);
 static bool 	Stop(bool exit);
 
@@ -424,6 +431,17 @@ void shadowRequest(struct shadowPlayer *shadow, enum spotEvent event, ...) {
 		}
 		break;
 	}
+	case SPOT_GET_VOLUME: {
+		int* Volume = va_arg(args, int*);
+		double GroupVolume = CalcGroupVolume(Device, true);
+
+		// in case we are not part of a group and volume has not been acquired, get it
+		if (GroupVolume < 0 && Device->Volume < 0) Device->Volume = CtrlGetVolume(Device);
+		*Volume = (GroupVolume < 0 ? Device->Volume / Device->Config.MaxVolume : GroupVolume / 100) * UINT16_MAX;
+				
+		LOG_INFO("[%p]: UPnP GET Volume %d:%d (%s)", Device, (int) *Volume, (int) GroupVolume, Device->Master ? "slave" : "master");
+		break;
+	}
 	default:
 		break;
 	}
@@ -497,28 +515,6 @@ static void ProcessEvent(Upnp_EventType EventType, const void *_Event, void *Coo
 	NFREE(LastChange);
 
 	pthread_mutex_unlock(&Device->Mutex);
-}
-
-/*----------------------------------------------------------------------------*/
-/* A player that has no idea of the renderer's volume announces 0 to Spotify, so
- * controllers display (and echo back) a null volume until the renderer happens to
- * signal a local change. Give it the real one, normalized exactly like the UPnP
- * event feedback does, group volume included, or 0 when we don't know it. Only
- * cached volumes are used: this runs on the update thread, at times with a device
- * locked, so it must not go and ask the group members one synchronous request at
- * a time. A group whose members are still unknown is seeded from its master */
-static int SpotVolume(struct sMR *Device) {
-	int GroupVolume = CalcGroupVolume(Device, false);
-	double Volume;
-
-	if (GroupVolume >= 0) Volume = GroupVolume / 100.0;
-	else if (Device->Volume >= 0 && Device->Config.MaxVolume > 0) Volume = Device->Volume / Device->Config.MaxVolume;
-	else return 0;
-
-	if (Volume > 1) Volume = 1;
-	LOG_INFO("[%p]: initial volume %d:%d", Device, (int) Device->Volume, GroupVolume);
-
-	return (int) (Volume * UINT16_MAX);
 }
 
 /*----------------------------------------------------------------------------*/
@@ -965,7 +961,7 @@ static void *UpdateThread(void *args) {
 							for (int i = 0; i < 6; i++) sprintf(id + i * 2, "%02x", Device->Config.mac[i]);
 							Device->SpotPlayer = spotCreatePlayer(glClientId, glClientSecret, Device->Config.Name, id, Device->Credentials, glHost, Device->Config.VorbisRate,
 																  Device->Config.Codec, Device->Config.Flow, Device->Config.HTTPContentLength,
-																  Device->Config.CacheMode, SpotVolume(Device), (struct shadowPlayer*) Device, &Device->Mutex);
+																  Device->Config.CacheMode, (struct shadowPlayer*) Device, &Device->Mutex);
 							pthread_mutex_unlock(&Device->Mutex);
 						} else if (Master && (!Device->Master || Device->Master == Device)) {
 							pthread_mutex_lock(&Device->Mutex);
@@ -1023,7 +1019,7 @@ static void *UpdateThread(void *args) {
 					for (int i = 0; i < 6; i++) sprintf(id + i*2, "%02x", Device->Config.mac[i]);
 					Device->SpotPlayer = spotCreatePlayer(glClientId, glClientSecret, Device->Config.Name, id, Device->Credentials, glHost, Device->Config.VorbisRate,
 														  Device->Config.Codec, Device->Config.Flow, Device->Config.HTTPContentLength, 
-														  Device->Config.CacheMode, SpotVolume(Device), (struct shadowPlayer*) Device, &Device->Mutex);
+														  Device->Config.CacheMode, (struct shadowPlayer*) Device, &Device->Mutex);
 					if (!Device->SpotPlayer) {
 						LOG_ERROR("[%p]: cannot create Spotify instance (%s)", Device, Device->Config.Name);
 						pthread_mutex_lock(&Device->Mutex);
@@ -1549,6 +1545,8 @@ static int ParseArgs(int argc, char **argv) {
 					if (!strcmp(l, "all") || !strcmp(l, "main"))     	main_loglevel = new;
 					if (!strcmp(l, "all") || !strcmp(l, "util"))    	util_loglevel = new;
 					if (!strcmp(l, "all") || !strcmp(l, "upnp"))    	upnp_loglevel = new;
+					if (!strcmp(l, "all") || !strcmp(l, "cspot"))    	cspot_loglevel = new;
+					if (!strcmp(l, "all") || !strcmp(l, "bell"))    	bell_loglevel = new;
 				}
 				else {
 					printf("%s", usage);
@@ -1679,20 +1677,11 @@ int main(int argc, char *argv[]) {
 #endif
 		char level[20];
 
-		if (!strcmp(resp, "maindbg"))	{
-			(void)! scanf("%s", level);
-			main_loglevel = debug2level(level);
-		}
-
-		if (!strcmp(resp, "utildbg"))	{
-			(void)! scanf("%s", level);
-			util_loglevel = debug2level(level);
-		}
-
-		if (!strcmp(resp, "upnpdbg"))	{
-			(void)! scanf("%s", level);
-			upnp_loglevel = debug2level(level);
-		}
+		SET_LOGLEVEL(main);
+		SET_LOGLEVEL(util);
+		SET_LOGLEVEL(upnp);
+		SET_LOGLEVEL(cspot);
+		SET_LOGLEVEL(bell);
 
 		if (!strcmp(resp, "save"))	{
 			char name[128];

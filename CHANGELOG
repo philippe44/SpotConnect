@@ -1,3 +1,18 @@
+0.21.0
+ - spotraop: update libraop (see 2026.11.12 release)
+ - spotraop: save passwords (-L) and raopcredentials (-l) wether the device exists or not
+ - spotraop: use hostname for inclusion and exclusion
+ - spotupnp: move the volume holding to UPnP layer only and have Spotify query it on demand instead of having 2 maintainers
+ - spotraop: handle initial volume issue, use libraop with no volume cache
+ - fix some config parameters that could not support % in strings
+ - update crosstool ping issue
+ - some error handling fixes in libraop
+ - failed to load a track stops advancing due to notify mechanism
+ - bring cspot/bell logger under common system
+ - clean some of logger settings
+ - capability count report update
+ - misc cspot fixes too long to describe here, see cspot commits
+ 
 0.20.11
  - cspot core fix on readBlock upon EINTR
  - spotraop: notifyAudio according to new I/F

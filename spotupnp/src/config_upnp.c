@@ -23,6 +23,8 @@
 extern log_level 	main_loglevel;
 extern log_level 	util_loglevel;
 extern log_level	upnp_loglevel;
+extern log_level	cspot_loglevel;
+extern log_level	bell_loglevel;
 
 /*----------------------------------------------------------------------------*/
 void SaveConfig(char *name, void *ref, bool full) {
@@ -54,10 +56,12 @@ void SaveConfig(char *name, void *ref, bool full) {
 	XMLUpdateNode(doc, root, false, "main_log",level2debug(main_loglevel));
 	XMLUpdateNode(doc, root, false, "upnp_log",level2debug(upnp_loglevel));
 	XMLUpdateNode(doc, root, false, "util_log",level2debug(util_loglevel));
+	XMLUpdateNode(doc, root, false, "cspot_log", level2debug(cspot_loglevel));
+	XMLUpdateNode(doc, root, false, "bell_log", level2debug(bell_loglevel));
 	XMLUpdateNode(doc, root, false, "log_limit", "%d", (int32_t) glLogLimit);
 	XMLUpdateNode(doc, root, false, "max_players", "%d", (int) glMaxDevices);
-	XMLUpdateNode(doc, root, false, "interface", glInterface);
-	XMLUpdateNode(doc, root, false, "credentials_path", glCredentialsPath);
+	XMLUpdateNode(doc, root, false, "interface", "%s", glInterface);
+	XMLUpdateNode(doc, root, false, "credentials_path", "%s", glCredentialsPath);
 	XMLUpdateNode(doc, root, false, "credentials", "%d", glCredentials);
 	//XMLUpdateNode(doc, root, false, "client_id", glClientId);
 	//XMLUpdateNode(doc, root, false, "client_secret", glClientSecret);
@@ -85,16 +89,17 @@ void SaveConfig(char *name, void *ref, bool full) {
 		if (old_doc && ((dev_node = FindMRConfig(old_doc, p->UDN)) != NULL)) {
 			ixmlDocument_importNode(doc, dev_node, true, &dev_node);
 			ixmlNode_appendChild((IXML_Node*)root, dev_node);
-			XMLUpdateNode(doc, dev_node, true, "credentials", p->Config.Credentials);
 		} else {
 			dev_node = XMLAddNode(doc, root, "device", NULL);
-			XMLAddNode(doc, dev_node, "udn", p->UDN);
-			XMLAddNode(doc, dev_node, "credentials", p->Config.Credentials);
-			XMLAddNode(doc, dev_node, "name", p->Config.Name);
+			XMLAddNode(doc, dev_node, "udn", "%s", p->UDN);
+			XMLAddNode(doc, dev_node, "name", "%s", p->Config.Name);
 			XMLAddNode(doc, dev_node, "mac", "%02x:%02x:%02x:%02x:%02x:%02x", p->Config.mac[0],
 						p->Config.mac[1], p->Config.mac[2], p->Config.mac[3], p->Config.mac[4], p->Config.mac[5]);
 			XMLAddNode(doc, dev_node, "enabled", "%d", (int) p->Config.Enabled);
 		}
+
+		// Update does create node if missing
+		XMLUpdateNode(doc, dev_node, true, "credentials", "%s", p->Config.Credentials);
 	}
 
 	// add devices in old XML file that has not been discovered
@@ -155,6 +160,8 @@ static void LoadGlobalItem(char *name, char *val) {
 	if (!strcmp(name, "main_log")) main_loglevel = debug2level(val);
 	if (!strcmp(name, "upnp_log")) upnp_loglevel = debug2level(val);
 	if (!strcmp(name, "util_log")) util_loglevel = debug2level(val);
+	if (!strcmp(name, "cspot_log")) cspot_loglevel = debug2level(val);
+	if (!strcmp(name, "bell_log")) bell_loglevel = debug2level(val);
 	if (!strcmp(name, "log_limit")) glLogLimit = atol(val);
 	if (!strcmp(name, "max_players")) glMaxDevices = atol(val);
 	if (!strcmp(name, "interface")) strncpy(glInterface, val, sizeof(glInterface) - 1);

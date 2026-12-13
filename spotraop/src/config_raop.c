@@ -23,6 +23,8 @@
 extern log_level	main_loglevel;
 extern log_level	util_loglevel;
 extern log_level	raop_loglevel;
+extern log_level	cspot_loglevel;
+extern log_level	bell_loglevel;
 extern bool 		log_cmdline;
 
 /*----------------------------------------------------------------------------*/
@@ -61,11 +63,13 @@ void SaveConfig(char *name, void *ref, bool full) {
 	XMLUpdateNode(doc, root, false, "main_log",level2debug(main_loglevel));
 	XMLUpdateNode(doc, root, false, "raop_log",level2debug(raop_loglevel));
 	XMLUpdateNode(doc, root, false, "util_log",level2debug(util_loglevel));
+	XMLUpdateNode(doc, root, false, "cspot_log", level2debug(cspot_loglevel));
+	XMLUpdateNode(doc, root, false, "bell_log", level2debug(bell_loglevel));
 	XMLUpdateNode(doc, root, false, "log_limit", "%d", (int32_t) glLogLimit);
 
-	XMLUpdateNode(doc, root, false, "interface", glInterface);
+	XMLUpdateNode(doc, root, false, "interface", "%s", glInterface);
 	XMLUpdateNode(doc, root, false, "ports", "%hu:%hu", glPortBase, glPortRange);
-	XMLUpdateNode(doc, root, false, "credentials_path", glCredentialsPath);
+	XMLUpdateNode(doc, root, false, "credentials_path", "%s", glCredentialsPath);
 	XMLUpdateNode(doc, root, false, "credentials", "%d", glCredentials);
 	//XMLUpdateNode(doc, root, false, "client_id", glClientId);
 	//XMLUpdateNode(doc, root, false, "client_secret", glClientSecret);
@@ -90,19 +94,21 @@ void SaveConfig(char *name, void *ref, bool full) {
 		if (old_doc && ((dev_node = FindMRConfig(old_doc, p->UDN)) != NULL)) {
 			ixmlDocument_importNode(doc, dev_node, true, &dev_node);
 			ixmlNode_appendChild((IXML_Node*)root, dev_node);
-			if (*p->Config.Password) XMLUpdateNode(doc, dev_node, true, "password", p->Config.Password);
+			if (*p->Config.Password) XMLUpdateNode(doc, dev_node, true, "password", "%s", p->Config.Password);
 			else XMLDelNode(dev_node, "password");
-			XMLUpdateNode(doc, dev_node, true, "credentials", p->Config.Credentials);
 		} else {
 			dev_node = XMLAddNode(doc, root, "device", NULL);
-			XMLAddNode(doc, dev_node, "udn", p->UDN);
-			XMLAddNode(doc, dev_node, "name", p->Config.Name);
-			XMLAddNode(doc, dev_node, "friendly_name", p->FriendlyName);
-			XMLAddNode(doc, dev_node, "credentials", p->Config.Credentials);
-			if (*p->Config.RaopCredentials) XMLAddNode(doc, dev_node, "raop_credentials", p->Config.RaopCredentials);
+			XMLAddNode(doc, dev_node, "udn", "%s", p->UDN);
+			XMLAddNode(doc, dev_node, "name", "%s", p->Config.Name);
+			XMLAddNode(doc, dev_node, "friendly_name", "%s", p->FriendlyName);
 			//XMLAddNode(doc, dev_node, "mac", "%02x:%02x:%02x:%02x:%02x:%02x", );
 			XMLAddNode(doc, dev_node, "enabled", "%d", (int) p->Config.Enabled);
+			if (*p->Config.Password) XMLAddNode(doc, dev_node, "password", "%s", p->Config.Password);
 		}
+
+		// XMLUpdateNode creates the node if non-existing
+		XMLUpdateNode(doc, dev_node, "credentials", "%s", p->Config.Credentials);
+		if (*p->Config.RaopCredentials) XMLUpdateNode(doc, dev_node, "raop_credentials", "%s", p->Config.RaopCredentials);
 	}
 
 	// add devices in old XML file that has not been discovered
@@ -169,6 +175,8 @@ static void LoadGlobalItem(char *name, char *val) {
 	if (!strcmp(name, "main_log")) main_loglevel = debug2level(val);
 	if (!strcmp(name, "raop_log")) raop_loglevel = debug2level(val);
 	if (!strcmp(name, "util_log")) util_loglevel = debug2level(val);
+	if (!strcmp(name, "cspot_log")) cspot_loglevel = debug2level(val);
+	if (!strcmp(name, "bell_log")) bell_loglevel = debug2level(val);
 	if (!strcmp(name, "log_limit")) glLogLimit = atol(val);
 	if (!strcmp(name, "ports")) sscanf(val, "%hu:%hu", &glPortBase, &glPortRange);
  }
