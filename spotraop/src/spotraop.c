@@ -852,7 +852,7 @@ static void *ActiveRemoteThread(void *args) {
 					Device->VolumeStampRx = now;
 					if (!muting || Device->Volume > 0) Device->Volume = max(volume, -30);
 					Device->Muted = muting;
-					spotNotify(Device->SpotPlayer, SHADOW_VOLUME, muting ? 0 : (int) ((30.0 + volume) / 30.0 * UINT16_MAX));
+					spotNotify(Device->SpotPlayer, SHADOW_VOLUME, muting ? 0 : (int) ((30.0 + Device->Volume) / 30.0 * UINT16_MAX));
 					raopcl_set_volume(Device->Raop, volume > -30 ? volume : -144);
 				} 
 			}
