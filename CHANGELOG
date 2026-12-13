@@ -1,3 +1,7 @@
+0.21.1
+ - spotraop: forgot to set encryption to false by default
+ - spotraop: add -e to encrypt by default
+ 
 0.21.0
  - spotraop: update libraop (see 2026.11.12 release)
  - spotraop: save passwords (-L) and raopcredentials (-l) wether the device exists or not
