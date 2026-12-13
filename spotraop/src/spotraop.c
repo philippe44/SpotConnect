@@ -792,6 +792,7 @@ static void *ActiveRemoteThread(void *args) {
 		else if (!strcasecmp(command, "previtem")) spotNotify(Device->SpotPlayer, SHADOW_PREV);
 		else if (!strcasecmp(command, "mutetoggle")) {
 			Device->Muted = !Device->Muted;
+			if (Device->Volume > 0) Device->Volume = -30;
 			if (Device->Muted) {
 				raopcl_set_volume(Device->Raop, -144.0);
 				spotNotify(Device->SpotPlayer, SHADOW_VOLUME, 0);
@@ -851,7 +852,7 @@ static void *ActiveRemoteThread(void *args) {
 					Device->VolumeStampRx = now;
 					if (!muting || Device->Volume > 0) Device->Volume = max(volume, -30);
 					Device->Muted = muting;
-					spotNotify(Device->SpotPlayer, SHADOW_VOLUME, (int) ((30.0 + volume) / 30.0 * UINT16_MAX));
+					spotNotify(Device->SpotPlayer, SHADOW_VOLUME, muting ? 0 : (int) ((30.0 + volume) / 30.0 * UINT16_MAX));
 					raopcl_set_volume(Device->Raop, volume > -30 ? volume : -144);
 				} 
 			}
