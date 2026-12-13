@@ -273,7 +273,7 @@ void shadowRequest(struct shadowPlayer* shadow, enum spotEvent event, ...) {
 			float volume = raopcl_get_volume(Device->Raop);
 			if (volume <= 0) {
 				Device->Muted = volume == -144;
-				Device->Volume = volume;
+				Device->Volume = max(volume, -30);
 				spotNotify(Device->SpotPlayer, SHADOW_VOLUME, Device->Muted ? 0 : (int)((30.0 + Device->Volume) / 30.0 * UINT16_MAX));
 				LOG_INFO("[%p]: Got RAOP volume %f", Device, volume);
 			}
@@ -299,7 +299,7 @@ void shadowRequest(struct shadowPlayer* shadow, enum spotEvent event, ...) {
 	}
 	case SPOT_GET_VOLUME: {
 		int* Volume = va_arg(args, int*);
-		// volume is stored in RAOP format
+		// volume is stored in RAOP format but should never be -144...
 		if (Device->Volume > 0) *Volume = -1;
 		else *Volume = (Device->Volume == -144 || Device->Muted) ? 0 : (1.0 + Device->Volume / 30) * UINT16_MAX;
 		break;
@@ -571,6 +571,7 @@ static bool AddRaopDevice(struct sMR *Device, mdnssd_service_t *s) {
 	Device->PlayerPort 		= s->port;
 	Device->PlayerStatus	= 0;
 	Device->Volume			= 1;
+	Device->Muted		    = false;
 	Device->SkipStart 		= 0;
 	Device->SkipDir 		= false;
 	Device->SpotPlayer		= NULL;
@@ -799,11 +800,15 @@ static void *ActiveRemoteThread(void *args) {
 				spotNotify(Device->SpotPlayer, SHADOW_VOLUME, (int)((30.0 + Device->Volume) / 30.0 * UINT16_MAX));
 			}
 		} else if (!strcasecmp(command, "volumeup")) {
+			Device->Muted = false;
+			if (Device->Volume > 0) Device->Volume = -30;
 			Device->Volume += 30.0 / 20.0;
 			if (Device->Volume > 0) Device->Volume = 0;
 			raopcl_set_volume(Device->Raop, Device->Volume);
 			spotNotify(Device->SpotPlayer, SHADOW_VOLUME, (int)((30.0 + Device->Volume) / 30.0 * UINT16_MAX));
 		} else if (!strcasecmp(command, "volumedown")) {
+			Device->Muted = false;
+			if (Device->Volume > 0) Device->Volume = -30.0;
 			Device->Volume -= 30.0 / 20.0;
 			if (Device->Volume < -30.0) Device->Volume = -30.0;
 			raopcl_set_volume(Device->Raop, Device->Volume > -30 ? Device->Volume : -144);
@@ -838,13 +843,14 @@ static void *ActiveRemoteThread(void *args) {
 
 				sscanf(command, "%*[^=]=%lf", &volume);
 				if (strcasestr(command, ".volume=")) volume = -30.0 * (1.0 - volume / 100);
+				bool muting = volume == -144;
 
 				LOG_INFO("[%p]: volume feedback %u (%.2lf)", Device, i, volume);
 
-				if (volume != Device->Volume || Device->Muted) {
+				if (muting != Device->Muted || Device->Volume > 0 || (!muting && volume != Device->Volume)) {
 					Device->VolumeStampRx = now;
-					Device->Volume = volume;
-					Device->Muted = false;
+					if (!muting || Device->Volume > 0) Device->Volume = max(volume, -30);
+					Device->Muted = muting;
 					spotNotify(Device->SpotPlayer, SHADOW_VOLUME, (int) ((30.0 + volume) / 30.0 * UINT16_MAX));
 					raopcl_set_volume(Device->Raop, volume > -30 ? volume : -144);
 				} 
