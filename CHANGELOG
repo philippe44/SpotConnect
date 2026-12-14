@@ -1,3 +1,6 @@
+0.21.3
+  - misc cspot/bell fixes
+  
 0.21.2
  - spotraop: -n was using wrong exclusion list
  - spotraop: after raopcl_get_volume, mute was not correctly set
