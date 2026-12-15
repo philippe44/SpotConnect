@@ -507,7 +507,7 @@ static void ProcessEvent(Upnp_EventType EventType, const void *_Event, void *Coo
 			GroupVolume = CalcGroupVolume(Master, true);
 			LOG_INFO("[%p]: UPnP Volume local change %d:%d (%s)", Device, (int) Volume, (int) GroupVolume, Device->Master ? "slave": "master");
 			Volume = GroupVolume < 0 ? Volume / Device->Config.MaxVolume : GroupVolume / 100;
-			spotNotify(Device->SpotPlayer, SHADOW_VOLUME, (int) (Volume * UINT16_MAX));
+			spotNotify(Master->SpotPlayer, SHADOW_VOLUME, (int) (Volume * UINT16_MAX));
 		}
 	}
 
