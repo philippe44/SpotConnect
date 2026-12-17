@@ -1,3 +1,6 @@
+0.21.5
+ - fix some overflow in SpotConnect
+ 
 0.21.4
  - some libraop fixes
  - volume event shall always address master

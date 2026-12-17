@@ -804,7 +804,7 @@ int MasterHandler(Upnp_EventType EventType, const void *_Event, void *Cookie) {
 			if (s != NULL) {
 				if (UpnpEventSubscribe_get_ErrCode(_Event) == UPNP_E_SUCCESS) {
 					s->Failed = 0;
-					strcpy(s->SID, UpnpString_get_String(UpnpEventSubscribe_get_SID(_Event)));
+					strlcpy_x(s->SID, UpnpString_get_String(UpnpEventSubscribe_get_SID(_Event)), sizeof(s->SID));
 					s->TimeOut = UpnpEventSubscribe_get_TimeOut(_Event);
 					LOG_INFO("[%p]: subscribe success", Device);
 				} else if (s->Failed++ < 3) {
@@ -944,7 +944,7 @@ static void *UpdateThread(void *args) {
 							(void)!asprintf(&autoName, glNameFormat, Device->friendlyName);
 							if (!strcmp(autoName, Device->Config.Name)) {
 								LOG_INFO("[%p]: Device name change %s %s", Device, friendlyName, Device->friendlyName);
-								strcpy(Device->friendlyName, friendlyName);
+								strlcpy_x(Device->friendlyName, friendlyName, sizeof(Device->friendlyName));
 								sprintf(Device->Config.Name, glNameFormat, friendlyName);
 								glUpdated = true;
 							}
@@ -1105,7 +1105,7 @@ static bool AddMRDevice(struct sMR* Device, char* UDN, IXML_Document* DescDoc, c
 
 	// Read key elements from description document
 	friendlyName = XMLGetFirstDocumentItem(DescDoc, "friendlyName", true);
-	if (friendlyName) strcpy(Device->friendlyName, friendlyName);
+	if (friendlyName) strlcpy_x(Device->friendlyName, friendlyName, sizeof(Device->friendlyName));
 	if (!friendlyName || !*friendlyName) friendlyName = strdup(UDN);
 
 	LOG_SDEBUG("UDN:\t%s\nFriendlyName:\t%s", UDN, friendlyName);
@@ -1128,8 +1128,8 @@ static bool AddMRDevice(struct sMR* Device, char* UDN, IXML_Document* DescDoc, c
 	Device->Gapless = false;
 	Device->ErrorCount = 0;
 
-	strcpy(Device->UDN, UDN);
-	strcpy(Device->DescDocURL, location);
+	strlcpy_x(Device->UDN, UDN, sizeof(Device->UDN));
+	strlcpy_x(Device->DescDocURL, location, sizeof(Device->DescDocURL));
 
 	// get credentials from config file if allowed
 	if (glCredentials) strcpy(Device->Credentials, Device->Config.Credentials);
