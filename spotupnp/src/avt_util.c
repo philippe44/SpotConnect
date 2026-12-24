@@ -23,6 +23,9 @@ WARNING
 extern log_level	upnp_loglevel;
 static log_level 	*loglevel = &upnp_loglevel;
 
+// text comes from Spotify, so it must never be used as the format string itself
+#define XMLAddText(doc, node, name, text) XMLAddNode(doc, node, name, (text) ? "%s" : NULL, text)
+
 static char *CreateDIDL(char *URI, char *ProtInfo, struct metadata_s *MetaData, struct sMRConfig *Config);
 
 /*----------------------------------------------------------------------------*/
@@ -342,36 +345,36 @@ char *CreateDIDL(char *URI, char *ProtoInfo, struct metadata_s *MetaData, struct
 		div_t duration 	= div(MetaData->duration, 1000);
 
 		if (Config->SendMetaData) {
-			XMLAddNode(doc, node, "dc:title", MetaData->title);
-			XMLAddNode(doc, node, "dc:creator", MetaData->artist);
-			XMLAddNode(doc, node, "upnp:genre", MetaData->genre);
-			XMLAddNode(doc, node, "upnp:artist", MetaData->artist);
-			XMLAddNode(doc, node, "upnp:album", MetaData->album);
+			XMLAddText(doc, node, "dc:title", MetaData->title);
+			XMLAddText(doc, node, "dc:creator", MetaData->artist);
+			XMLAddText(doc, node, "upnp:genre", MetaData->genre);
+			XMLAddText(doc, node, "upnp:artist", MetaData->artist);
+			XMLAddText(doc, node, "upnp:album", MetaData->album);
 			if (MetaData->track) XMLAddNode(doc, node, "upnp:originalTrackNumber", "%d", MetaData->track);
 			if (MetaData->disc) XMLAddNode(doc, node, "upnp:originalDiscNumber", "%d", MetaData->disc);
 			if (MetaData->artwork) XMLAddNode(doc, node, "upnp:albumArtURI", "%s", MetaData->artwork);
 		}
 
 		XMLAddNode(doc, node, "upnp:class", "object.item.audioItem.musicTrack");
-		node = XMLAddNode(doc, node, "res", URI);
+		node = XMLAddText(doc, node, "res", URI);
 		XMLAddAttribute(doc, node, "duration", "%1d:%02d:%02d.%03d",
 						duration.quot/3600, (duration.quot % 3600) / 60,
 						duration.quot % 60, duration.rem);
 	} else {
 		if (Config->SendMetaData) {
-			XMLAddNode(doc, node, "dc:title", MetaData->remote_title);
+			XMLAddText(doc, node, "dc:title", MetaData->remote_title);
 			XMLAddNode(doc, node, "dc:creator", "");
 			XMLAddNode(doc, node, "upnp:album", "");
-			XMLAddNode(doc, node, "upnp:channelName", MetaData->remote_title);
+			XMLAddText(doc, node, "upnp:channelName", MetaData->remote_title);
 			XMLAddNode(doc, node, "upnp:channelNr", "%d", MetaData->track);
 			if (MetaData->artwork) XMLAddNode(doc, node, "upnp:albumArtURI", "%s", MetaData->artwork);
 		}
 
 		XMLAddNode(doc, node, "upnp:class", "object.item.audioItem.audioBroadcast");
-		node = XMLAddNode(doc, node, "res", URI);
+		node = XMLAddText(doc, node, "res", URI);
 	}
 
-	XMLAddAttribute(doc, node, "protocolInfo", ProtoInfo);
+	XMLAddAttribute(doc, node, "protocolInfo", "%s", ProtoInfo);
 
 	// set optional parameters if we have them all (only happens with pcm)
 	if (MetaData->sample_rate && MetaData->sample_size && MetaData->channels) {
